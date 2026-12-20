@@ -31,9 +31,19 @@ class PdfRenderSession(fd: ParcelFileDescriptor) : Closeable {
             releaseLocked()
             return null
         }
-        val size = pageSizes[index]
-        val heightPx = (widthPx.toLong() * size.height / size.width).toInt().coerceAtLeast(1)
-        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        // A layout pass can ask before it has a size (width 0), and a page can be degenerate.
+        val size = pageSizes.getOrNull(index) ?: return null
+        if (widthPx <= 0 || size.width <= 0 || size.height <= 0) return null
+        var width = widthPx
+        var heightPx = (width.toLong() * size.height / size.width).coerceAtLeast(1)
+        // Keep one page image within a share of the heap, so deep zoom on long pages cannot exhaust memory.
+        val maxPixels = (Runtime.getRuntime().maxMemory() / 4 / BYTES_PER_PIXEL).coerceIn(2_000_000L, MAX_PIXELS)
+        if (width.toLong() * heightPx > maxPixels) {
+            val scale = kotlin.math.sqrt(maxPixels.toDouble() / (width.toLong() * heightPx))
+            width = (width * scale).toInt().coerceAtLeast(1)
+            heightPx = (heightPx * scale).toLong().coerceAtLeast(1)
+        }
+        val bitmap = Bitmap.createBitmap(width, heightPx.toInt(), Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
         renderer.openPage(index).use { it.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
         if (closeRequested) releaseLocked()
@@ -53,6 +63,11 @@ class PdfRenderSession(fd: ParcelFileDescriptor) : Closeable {
                 mutex.unlock()
             }
         }
+    }
+
+    private companion object {
+        const val BYTES_PER_PIXEL = 4
+        const val MAX_PIXELS = 24_000_000L
     }
 
     private fun releaseLocked() {

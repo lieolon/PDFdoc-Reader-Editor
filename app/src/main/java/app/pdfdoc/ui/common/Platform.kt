@@ -21,12 +21,16 @@ tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-fun sharePdf(context: Context, uri: Uri, title: String) {
+/**
+ * Returns false when the system refuses to pass [uri] on (a link another app gave us without
+ * the right to share it further); the caller can then retry with a copy of our own.
+ */
+fun sharePdf(context: Context, uri: Uri, title: String): Boolean {
     val send = Intent(Intent.ACTION_SEND)
         .setType("application/pdf")
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(Intent.createChooser(send, title))
+    return startSafely(context, Intent.createChooser(send, title))
 }
 
 /** Sends any file (for example the original Word file of a converted document). */
@@ -38,15 +42,27 @@ fun shareFile(context: Context, uri: Uri, mime: String, title: String) {
     context.startActivity(Intent.createChooser(send, title))
 }
 
-fun openPdfWith(context: Context, uri: Uri, title: String) {
+/** Like [sharePdf]: false when the system refuses to pass [uri] on. */
+fun openPdfWith(context: Context, uri: Uri, title: String): Boolean {
     val view = Intent(Intent.ACTION_VIEW)
         .setDataAndType(uri, "application/pdf")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(Intent.createChooser(view, title))
+    return startSafely(context, Intent.createChooser(view, title))
+}
+
+private fun startSafely(context: Context, intent: Intent): Boolean = try {
+    context.startActivity(intent)
+    true
+} catch (e: SecurityException) {
+    false
+} catch (e: android.content.ActivityNotFoundException) {
+    true
 }
 
 /** Hands the original PDF bytes to the system print framework. */
-fun printPdf(context: Context, uri: Uri, jobName: String) {
+fun printPdf(context: Context, uri: Uri, name: String) {
+    // The print framework rejects an empty job name (the title is empty while a document loads).
+    val jobName = name.ifBlank { "PDFdoc" }
     val printManager = context.getSystemService(PrintManager::class.java) ?: return
     val adapter = object : PrintDocumentAdapter() {
         override fun onLayout(
@@ -82,7 +98,7 @@ fun printPdf(context: Context, uri: Uri, jobName: String) {
             }
         }
     }
-    printManager.print(jobName, adapter, null)
+    runCatching { printManager.print(jobName, adapter, null) }
 }
 
 /**

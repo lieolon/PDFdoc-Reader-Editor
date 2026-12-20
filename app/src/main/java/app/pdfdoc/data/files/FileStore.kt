@@ -15,7 +15,7 @@ data class UriInfo(val name: String, val sizeBytes: Long)
 
 /**
  * The only place that touches user files. Documents are accessed through SAF URIs;
- * edits happen on private working copies in cacheDir and are written back atomically.
+ * edits happen on private working copies and are written back atomically.
  */
 @Singleton
 class FileStore @Inject constructor(
@@ -23,7 +23,11 @@ class FileStore @Inject constructor(
 ) {
     private val resolver get() = context.contentResolver
 
-    val workDir: File get() = File(context.cacheDir, "work").apply { mkdirs() }
+    /**
+     * Working copies of open documents. Kept out of cacheDir: the system may empty the cache
+     * at any time when storage runs low, and open screens still read these files by path.
+     */
+    val workDir: File get() = File(context.noBackupFilesDir, "work").apply { mkdirs() }
     val thumbDir: File get() = File(context.filesDir, "thumbs").apply { mkdirs() }
 
     fun newWorkFile(): File = File(workDir, "${UUID.randomUUID()}.pdf")
@@ -68,4 +72,18 @@ class FileStore @Inject constructor(
     fun clearCache() {
         context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
     }
+
+    /**
+     * Removes working copies left behind by an earlier process (killed before its screens
+     * could delete them), and the old cacheDir/work folder of earlier versions. Run once at
+     * startup; files younger than [keepMillis] may belong to this process and are kept.
+     */
+    fun sweepWork(keepMillis: Long = 60 * 60 * 1000L) {
+        File(context.cacheDir, "work").deleteRecursively()
+        val cutoff = System.currentTimeMillis() - keepMillis
+        workDir.listFiles()?.forEach { if (it.lastModified() < cutoff) it.deleteRecursively() }
+    }
+
+    /** Folder for copies handed to other apps through the FileProvider ("shared" in file_paths.xml). */
+    val sharedDir: File get() = File(context.filesDir, "shared").apply { mkdirs() }
 }

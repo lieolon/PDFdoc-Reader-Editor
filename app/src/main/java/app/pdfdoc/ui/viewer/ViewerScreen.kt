@@ -291,8 +291,12 @@ fun ViewerScreen(
                                         MenuItem.READ_ALOUD -> viewModel.startReading(currentPage(listState, mode))
                                         MenuItem.TOOLS -> onTools(viewModel.uri.toString())
                                         MenuItem.OCR -> confirmOcr = true
-                                        MenuItem.SHARE -> if (viewModel.original != null) shareChoice = true else sharePdf(context, viewModel.uri, share)
-                                        MenuItem.OPEN_WITH -> openPdfWith(context, viewModel.uri, openWith)
+                                        MenuItem.SHARE -> if (viewModel.original != null) shareChoice = true else if (!sharePdf(context, viewModel.uri, share)) {
+                                            scope.launch { viewModel.sharedCopy()?.let { sharePdf(context, it, share) } }
+                                        }
+                                        MenuItem.OPEN_WITH -> if (!openPdfWith(context, viewModel.uri, openWith)) {
+                                            scope.launch { viewModel.sharedCopy()?.let { openPdfWith(context, it, openWith) } }
+                                        }
                                         MenuItem.PRINT -> printPdf(context, viewModel.uri, title)
                                     }
                                 }
@@ -582,7 +586,12 @@ fun ViewerScreen(
                     androidx.compose.material3.ListItem(
                         headlineContent = { Text(stringResource(R.string.share_pdf)) },
                         supportingContent = { Text(stringResource(R.string.share_pdf_hint)) },
-                        modifier = Modifier.clickable { shareChoice = false; sharePdf(context, viewModel.uri, shareTitle) },
+                        modifier = Modifier.clickable {
+                            shareChoice = false
+                            if (!sharePdf(context, viewModel.uri, shareTitle)) {
+                                scope.launch { viewModel.sharedCopy()?.let { sharePdf(context, it, shareTitle) } }
+                            }
+                        },
                     )
                 }
             },

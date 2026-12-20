@@ -200,7 +200,13 @@ class EditorViewModel @Inject constructor(
     private var renderFile: File? = null
     private val imageDir = File(files.workDir, "images-${UUID.randomUUID()}")
     private var session: PdfRenderSession? = null
-    private val bitmaps = LruCache<String, Bitmap>(8)
+    // Sized in bytes, not entries: at high zoom a few page images can fill a small device's memory.
+    private val bitmaps = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+    ) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val memoryTrim = app.pdfdoc.data.pdf.MemoryTrim(context) { bitmaps.evictAll() }
 
     private val textMutex = Mutex()
     private var textDoc: PDDocument? = null
@@ -294,7 +300,7 @@ class EditorViewModel @Inject constructor(
         textMutex.withLock {
             pageTexts[page]?.let { return@withContext it }
             val file = renderFile ?: return@withContext null
-            val doc = textDoc ?: PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).also { textDoc = it }
+            val doc = textDoc ?: app.pdfdoc.data.pdf.openTextDocument(file)?.also { textDoc = it } ?: return@withContext null
             runCatching { TextExtractor.extract(doc, page) }.getOrNull()?.also { pageTexts[page] = it }
         }
     }
@@ -971,6 +977,7 @@ class EditorViewModel @Inject constructor(
     // endregion
 
     override fun onCleared() {
+        memoryTrim.unregister()
         session?.close()
         textDoc?.close()
         working?.delete()

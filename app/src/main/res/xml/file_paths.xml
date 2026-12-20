@@ -2,4 +2,6 @@
 <!-- PDFs made from text, office, e-book and image files (DocumentImporter). -->
 <paths>
     <files-path name="converted" path="converted/" />
+    <!-- Copies of opened PDFs for "Open with" and "Share" when the original link cannot be passed on. -->
+    <files-path name="shared" path="shared/" />
 </paths>

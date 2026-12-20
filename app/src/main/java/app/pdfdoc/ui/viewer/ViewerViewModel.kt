@@ -186,6 +186,8 @@ class ViewerViewModel @Inject constructor(
 
     private val links = HashMap<Int, List<app.pdfdoc.data.pdf.PageLink>>()
 
+    private val memoryTrim = app.pdfdoc.data.pdf.MemoryTrim(context) { cache.evictAll() }
+
     init {
         load()
         viewModelScope.launch {
@@ -330,10 +332,10 @@ class ViewerViewModel @Inject constructor(
     suspend fun outline(): List<OutlineItem> = withContext(io) {
         textMutex.withLock {
             val file = renderFile ?: return@withContext emptyList()
-            val doc = textDoc ?: PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).also {
+            val doc = textDoc ?: app.pdfdoc.data.pdf.openTextDocument(file)?.also {
                 textDoc = it
                 pageTexts = arrayOfNulls(it.numberOfPages)
-            }
+            } ?: return@withContext emptyList()
             val pages = doc.pages.toList()
             val items = mutableListOf<OutlineItem>()
             fun walk(node: PDOutlineNode, level: Int) {
@@ -404,10 +406,10 @@ class ViewerViewModel @Inject constructor(
     private suspend fun pageText(page: Int): PageText? = withContext(io) {
         textMutex.withLock {
             val file = renderFile ?: return@withContext null
-            val doc = textDoc ?: PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).also {
+            val doc = textDoc ?: app.pdfdoc.data.pdf.openTextDocument(file)?.also {
                 textDoc = it
                 pageTexts = arrayOfNulls(it.numberOfPages)
-            }
+            } ?: return@withContext null
             pageTexts.getOrNull(page) ?: runCatching { TextExtractor.extract(doc, page) }.getOrNull()
                 ?.also { pageTexts[page] = it }
         }
@@ -494,7 +496,7 @@ class ViewerViewModel @Inject constructor(
     /** Call with [textMutex] held. */
     private fun textDocument(): PDDocument? {
         val file = renderFile ?: return null
-        return textDoc ?: PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).also {
+        return textDoc ?: app.pdfdoc.data.pdf.openTextDocument(file)?.also {
             textDoc = it
             pageTexts = arrayOfNulls(it.numberOfPages)
         }
@@ -511,7 +513,25 @@ class ViewerViewModel @Inject constructor(
         tempFiles = emptyList()
     }
 
+    /**
+     * A copy of the original file that other apps may read, for "Open with" and "Share" when
+     * the system refuses to pass on the link we were given. Null when it cannot be made.
+     */
+    suspend fun sharedCopy(): Uri? = withContext(io) {
+        runCatching {
+            val name = ((state.value as? ViewerUiState.Ready)?.name ?: "document")
+                .replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "document" }
+                .let { if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf" }
+            val dir = files.sharedDir
+            dir.listFiles()?.forEach { it.deleteRecursively() }
+            val target = java.io.File(dir, name)
+            context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
+            androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", target)
+        }.getOrNull()
+    }
+
     override fun onCleared() {
+        memoryTrim.unregister()
         readAloud.release()
         session?.close()
         cache.evictAll()
